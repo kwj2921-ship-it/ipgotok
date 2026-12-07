@@ -142,7 +142,7 @@ if (CFG.apiKey.startsWith("__")) {
   try { CFG = JSON.parse(localStorage.getItem("ipgo_cfg") || "null") || CFG; } catch (e) {}
 }
 const WK = "일월화수목금토";
-const APP_BUILD = "20261117092651";
+const APP_BUILD = "20261207090012";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -224,7 +224,7 @@ function items() {
   }
   const out = (S.items || []).map((r) => {
     const x = Object.assign({}, r); const q = pend[r.id];
-    if (q) { x.pq = q; if (q.op.t === "done") { x.st = "입고완료"; x.act = q.op.date; } else { x.st = q.op.prev || "대기"; x.act = ""; } }
+    if (q) { x.pq = q; if (q.op.t === "done") { x.st = "입고완료"; x.act = q.op.date; if (q.op.qty != null) x.qty = q.op.qty; } else { x.st = q.op.prev || "대기"; x.act = ""; } }
     if (pdue[r.id]) { x.due = pdue[r.id].op.due; x.pd = pdue[r.id]; }
     if (pmemo[r.id]) { x.memo = pmemo[r.id].op.text; x.pm = pmemo[r.id]; }
     if (purge[r.id]) x.pu = purge[r.id];
@@ -323,7 +323,7 @@ function homeView() {
   h += kpi("오늘 업무", tk.length + "건 중 " + dn + "건 완료", "go('work','" + ts + "')", false, true);
   h += "</div>";
   if (g.o.length) {
-    h += "<h3>지연 품목</h3><div class=\"list\">" + g.o.slice(0, 5).map(itemRow).join("") + "</div>";
+    h += "<h3>지연 품목</h3><div class=\"list\">" + g.o.slice(0, 5).map((r) => itemRow(r, true)).join("") + "</div>";
     if (g.o.length > 5) h += '<div class="note" style="text-align:right" onclick="go(\'in\',\'o\')">지연 ' + g.o.length + "건 모두 보기 ›</div>";
   }
   if (tk.length) {
@@ -401,7 +401,7 @@ window.selItem = (id, on) => { if (on) V.sel.add(id); else V.sel.delete(id); act
 window.selAll = (on) => { (window._rows || []).filter((r) => isOpen(r) && !r.pq).forEach((r) => (on ? V.sel.add(r.id) : V.sel.delete(r.id))); render(); };
 function actBar() {
   const e = $("#act");
-  if (V.tab === "in" && V.sel.size) {
+  if ((V.tab === "in" || V.tab === "home") && V.sel.size) {
     e.innerHTML = '<div class="actbar"><button class="btn gray" style="flex:.6" onclick="V.sel.clear();render()">취소</button><button class="btn" onclick="urgeSel()">독촉메일</button><button class="btn red" onclick="doneSel()">' + V.sel.size + "건 입고완료</button></div>";
   } else e.innerHTML = "";
 }
@@ -417,7 +417,11 @@ window.openItem = (id) => {
   const kv = (k, v) => '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + "</div></div>";
   let h = '<div class="sheet-bg" onclick="closeSheet(event)"><div class="sheet" onclick="event.stopPropagation()">';
   h += "<h2>" + esc(r.code) + " " + badge(r) + "</h2>";
-  h += kv("품명", esc(r.name)) + kv("업체", esc(r.vendor)) + kv("차종", esc(r.car)) + kv("수량", esc(r.qty || "-"));
+  h += kv("품명", esc(r.name)) + kv("업체", esc(r.vendor)) + kv("차종", esc(r.car));
+  // 수량 : 입고완료 전이면 고칠 수 있습니다 (협력사가 다른 수량을 넣었을 때). 기본값은 등록한 수량
+  if (!r.isNew && !r.pq && isOpen(r)) h += kv("수량", '<input id="dq" class="inp" style="padding:6px 10px" value="' + esc(r.qty || "") + '" autocomplete="off" placeholder="입고 수량">' +
+    '<div class="note" style="margin:4px 0 0">다른 수량이 들어왔으면 고친 뒤 [입고완료] 를 누르세요.</div>');
+  else h += kv("수량", esc(r.qty || "-"));
   h += kv("입고예정", md(r.due) + (r.D != null && isOpen(r) ? (r.D < 0 ? "  <b style='color:var(--danger)'>지연 +" + (-r.D) + "일</b>" : r.D === 0 ? "  <b>오늘</b>" : "  D-" + r.D) : ""));
   h += kv("상태", esc(r.st) + (r.act ? " (" + md(r.act) + ")" : ""));
   h += kv("발송횟수", r.u ? r.u[0] + "회 · " + md2(r.u[1]) : "-");
@@ -445,7 +449,17 @@ window.openItem = (id) => {
   $("#sheet").innerHTML = h;
 };
 window.closeSheet = () => { $("#sheet").innerHTML = ""; };
-window.doneOne = (id) => { const r = items().find((x) => x.id === id); if (!r) return; sendOp({ t: "done", sid: id, code: r.code, date: today() }); closeSheet(); toast(r.code + " 입고완료 · PC 에 반영 중"); };
+window.doneOne = (id) => {
+  const r = items().find((x) => x.id === id); if (!r) return;
+  const op = { t: "done", sid: id, code: r.code, date: today() }; let qm = "";
+  const e = $("#dq");
+  if (e) {
+    const oq = String(r.qty || "").trim(); const nq = (e.value || "").trim();
+    if (!nq && oq) { toast("수량을 넣어 주세요"); e.focus(); return; }
+    if (nq !== oq) { op.qty = nq; op.oqty = oq; qm = " (수량 " + (oq || "-") + " → " + nq + ")"; }
+  }
+  sendOp(op); closeSheet(); toast(r.code + " 입고완료" + qm + " · PC 에 반영 중");
+};
 window.undoOne = (id) => {
   const r = items().find((x) => x.id === id); if (!r) return;
   if (!confirm(r.code + " 입고완료를 되돌릴까요?")) return;
